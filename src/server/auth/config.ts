@@ -32,13 +32,47 @@ declare module "next-auth" {
  *
  * @see https://next-auth.js.org/configuration/options
  */
+const mockGithub = () =>
+  GithubProvider({
+    clientId: "mockatoo",
+    clientSecret: "mockatoo-secret",
+    authorization:
+      "https://app.mockatoo.globalunderdog.com/github/login/oauth/authorize",
+    token:
+      "https://app.mockatoo.globalunderdog.com/github/login/oauth/access_token",
+    userinfo: {
+      url: "https://app.mockatoo.globalunderdog.com/github/api/v3/user",
+      async request({ client, tokens }) {
+        const profile = await client.userinfo(tokens.access_token ?? "");
+        if (!profile.email) {
+          const response = await fetch(
+            "https://app.mockatoo.globalunderdog.com/github/api/v3/user/emails",
+            { headers: { Authorization: `token ${tokens.access_token}` } }
+          );
+          if (response.ok) {
+            const emails = (await response.json()) as {
+              email: string;
+              primary: boolean;
+            }[];
+            profile.email = (
+              emails.find((email) => email.primary) ?? emails[0]
+            )?.email;
+          }
+        }
+        return profile;
+      },
+    },
+  });
+
 export const authConfig: NextAuthOptions = {
   adapter: PrismaAdapter(db),
   providers: [
-    GithubProvider({
-      clientId: env.AUTH_GITHUB_ID,
-      clientSecret: env.AUTH_GITHUB_SECRET,
-    }),
+    process.env.NODE_ENV === "production"
+      ? GithubProvider({
+          clientId: env.AUTH_GITHUB_ID ?? "",
+          clientSecret: env.AUTH_GITHUB_SECRET ?? "",
+        })
+      : mockGithub(),
     /**
      * ...add more providers here.
      *

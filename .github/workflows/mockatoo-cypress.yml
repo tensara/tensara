@@ -1,0 +1,71 @@
+name: Mockatoo Cypress sign-in
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+
+jobs:
+  sign-in:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: tensara
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tensara"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.2
+      - run: pnpm install
+      - run: pnpm exec cypress install
+      - run: pnpm db:push
+        env:
+          DATABASE_URL: postgresql://postgres:password@localhost:5432/tensara
+      - name: Start Next.js
+        run: |
+          pnpm dev > /tmp/tensara-next.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            curl --fail --silent http://localhost:3000 && exit 0
+            sleep 2
+          done
+          cat /tmp/tensara-next.log
+          exit 1
+        env:
+          DATABASE_URL: postgresql://postgres:password@localhost:5432/tensara
+          AUTH_SECRET: mockatoo-ci-secret
+          AUTH_GITHUB_ID: mockatoo
+          AUTH_GITHUB_SECRET: mockatoo-secret
+          MODAL_ENDPOINT: https://example.com
+          NEXT_PUBLIC_GA_ID: dummy
+          NEXT_PUBLIC_BASE_URL: http://localhost:3000
+          NEXTAUTH_URL: http://localhost:3000
+      - name: Run Mockatoo sign-in test
+        run: |
+          if [ -z "$MOCKATOO_TEST_EMAIL" ] || [ -z "$MOCKATOO_TEST_PASSWORD" ]; then
+            echo "::notice::MOCKATOO_TEST_EMAIL and MOCKATOO_TEST_PASSWORD are not set; Cypress full sign-in test will skip"
+          fi
+          pnpm exec cypress run --spec testing/e2e/auth.cy.ts
+        env:
+          MOCKATOO_TEST_EMAIL: ${{ secrets.MOCKATOO_TEST_EMAIL }}
+          MOCKATOO_TEST_PASSWORD: ${{ secrets.MOCKATOO_TEST_PASSWORD }}
+          DATABASE_URL: postgresql://postgres:password@localhost:5432/tensara
+          AUTH_SECRET: mockatoo-ci-secret
+          AUTH_GITHUB_ID: mockatoo
+          AUTH_GITHUB_SECRET: mockatoo-secret
+          MODAL_ENDPOINT: https://example.com
+          NEXT_PUBLIC_GA_ID: dummy
+          NEXT_PUBLIC_BASE_URL: http://localhost:3000
+          NEXTAUTH_URL: http://localhost:3000
